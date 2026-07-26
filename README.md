@@ -12,4 +12,4 @@ use `/watch`, pick a game, and pewpew14 will post:
 - overtime and shootouts
 - final scores
 
-use `/unwatch` when you want it to stop.
+use `/unwatch` when you want it to stop
