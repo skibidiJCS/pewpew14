@@ -1,0 +1,2 @@
+"""Discord sports update bot."""
+
