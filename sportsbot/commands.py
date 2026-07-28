@@ -6,21 +6,20 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from sportsbot.database import Database
 from sportsbot.models import Game, Subscription
-from sportsbot.monitoring import GameAlreadyFinished, MonitorManager
-from sportsbot.sports.base import SportsApi
+from sportsbot.monitoring import GameAlreadyFinished
+from sportsbot.services import SubscriptionService
 
 
 class WatchGameSelect(discord.ui.Select):
     def __init__(
         self,
         games: list[Game],
-        manager: MonitorManager,
+        service: SubscriptionService,
         invoking_user_id: int,
     ) -> None:
         self.games = {game.id: game for game in games}
-        self.manager = manager
+        self.service = service
         self.invoking_user_id = invoking_user_id
         options = [
             discord.SelectOption(
@@ -54,7 +53,7 @@ class WatchGameSelect(discord.ui.Select):
         await interaction.response.defer(ephemeral=True)
         game = self.games[self.values[0]]
         try:
-            created = await self.manager.subscribe(
+            created = await self.service.subscribe(
                 game=game,
                 guild_id=interaction.guild_id or 0,
                 channel_id=interaction.channel_id,
@@ -82,23 +81,26 @@ class WatchGameSelect(discord.ui.Select):
 
 class WatchGameView(discord.ui.View):
     def __init__(
-        self, games: list[Game], manager: MonitorManager, invoking_user_id: int
+        self,
+        games: list[Game],
+        service: SubscriptionService,
+        invoking_user_id: int,
     ) -> None:
         super().__init__(timeout=120)
-        self.add_item(WatchGameSelect(games, manager, invoking_user_id))
+        self.add_item(WatchGameSelect(games, service, invoking_user_id))
 
 
 class UnwatchGameSelect(discord.ui.Select):
     def __init__(
         self,
         subscriptions: list[Subscription],
-        manager: MonitorManager,
+        service: SubscriptionService,
         invoking_user_id: int,
     ) -> None:
         self.subscriptions = {
             f"{item.sport}:{item.game_id}": item for item in subscriptions
         }
-        self.manager = manager
+        self.service = service
         self.invoking_user_id = invoking_user_id
         options = [
             discord.SelectOption(
@@ -124,7 +126,7 @@ class UnwatchGameSelect(discord.ui.Select):
             return
 
         item = self.subscriptions[self.values[0]]
-        await self.manager.unsubscribe(
+        await self.service.unsubscribe(
             item.sport, item.game_id, interaction.channel_id, interaction.user.id
         )
         await interaction.response.edit_message(
@@ -136,25 +138,18 @@ class UnwatchGameView(discord.ui.View):
     def __init__(
         self,
         subscriptions: list[Subscription],
-        manager: MonitorManager,
+        service: SubscriptionService,
         invoking_user_id: int,
     ) -> None:
         super().__init__(timeout=120)
         self.add_item(
-            UnwatchGameSelect(subscriptions, manager, invoking_user_id)
+            UnwatchGameSelect(subscriptions, service, invoking_user_id)
         )
 
 
 class SportsCommands(commands.Cog):
-    def __init__(
-        self,
-        manager: MonitorManager,
-        database: Database,
-        nhl_api: SportsApi,
-    ) -> None:
-        self.manager = manager
-        self.database = database
-        self.nhl_api = nhl_api
+    def __init__(self, service: SubscriptionService) -> None:
+        self.service = service
 
     @app_commands.command(
         name="watch", description="Subscribe this channel to an NHL game"
@@ -162,7 +157,7 @@ class SportsCommands(commands.Cog):
     async def watch(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            games = await self.nhl_api.list_watchable_games()
+            games = await self.service.watchable_games("nhl")
         except Exception:
             await interaction.followup.send(
                 "I could not load NHL games. Please try again shortly.",
@@ -179,7 +174,7 @@ class SportsCommands(commands.Cog):
 
         await interaction.followup.send(
             "Select a game:",
-            view=WatchGameView(games, self.manager, interaction.user.id),
+            view=WatchGameView(games, self.service, interaction.user.id),
             ephemeral=True,
         )
 
@@ -192,7 +187,7 @@ class SportsCommands(commands.Cog):
                 "This channel has no subscriptions.", ephemeral=True
             )
             return
-        subscriptions = await self.database.user_subscriptions(
+        subscriptions = await self.service.user_subscriptions(
             interaction.channel_id, interaction.user.id
         )
         if not subscriptions:
@@ -203,8 +198,7 @@ class SportsCommands(commands.Cog):
         await interaction.response.send_message(
             "Select a game:",
             view=UnwatchGameView(
-                subscriptions, self.manager, interaction.user.id
+                subscriptions, self.service, interaction.user.id
             ),
             ephemeral=True,
         )
-

@@ -11,6 +11,7 @@ from sportsbot.config import Config
 from sportsbot.database import Database
 from sportsbot.monitoring import MonitorManager
 from sportsbot.notifications import DiscordNotifier
+from sportsbot.services import SubscriptionService
 from sportsbot.sports.nhl import NhlApi
 
 logger = logging.getLogger(__name__)
@@ -33,14 +34,17 @@ class SportsBot(commands.Bot):
             poll_interval_seconds=config.poll_interval_seconds,
             future_poll_interval_seconds=config.future_poll_interval_seconds,
         )
+        self.subscriptions = SubscriptionService(
+            self.database,
+            self.monitors,
+            {"nhl": self.nhl_api},
+        )
         self._restored = False
 
     async def setup_hook(self) -> None:
         await self.database.connect()
         await self.nhl_api.start()
-        await self.add_cog(
-            SportsCommands(self.monitors, self.database, self.nhl_api)
-        )
+        await self.add_cog(SportsCommands(self.subscriptions))
 
         if self.config.discord_guild_id is not None:
             guild = discord.Object(id=self.config.discord_guild_id)
@@ -80,4 +84,3 @@ def run() -> None:
         asyncio.run(_main())
     except KeyboardInterrupt:
         pass
-
